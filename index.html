@@ -902,6 +902,7 @@ img{-webkit-user-drag:none; -webkit-touch-callout:none; user-select:none}
 
   /* ================= 语音朗读（标准普通话录音 + 系统语音兜底） ================= */
   var HAS_TTS = ('speechSynthesis' in window) && (typeof SpeechSynthesisUtterance !== 'undefined');
+  var SPEECH_RATE = 1.15; // 录音略微加速，听起来更利落
   var zhVoice = null, speakTimer = null, promptTimer = null;
   var audioEl = null, voiceToken = 0, audioUnlocked = false;
 
@@ -926,7 +927,6 @@ img{-webkit-user-drag:none; -webkit-touch-callout:none; user-select:none}
 
   var voiceSpeaking = false;
   var voiceWaiters = [];
-  var pendingSpeak = null;
 
   function settleVoice(status){
     voiceSpeaking = false;
@@ -940,16 +940,6 @@ img{-webkit-user-drag:none; -webkit-touch-callout:none; user-select:none}
     if(voiceSpeaking) voiceWaiters.push(cb);
     else cb('idle');
   }
-  function cancelPendingSpeak(){ pendingSpeak = null; }
-  function queueSpeak(fn){
-    cancelPendingSpeak();
-    pendingSpeak = fn;
-    whenVoiceIdle(function(){
-      if(pendingSpeak !== fn) return;
-      pendingSpeak = null;
-      fn();
-    });
-  }
 
   function speakFallback(text, onEnd){
     if(!state.sound || !HAS_TTS || !text){ if(onEnd) onEnd(false); return; }
@@ -960,7 +950,7 @@ img{-webkit-user-drag:none; -webkit-touch-callout:none; user-select:none}
         try{
           var u = new SpeechSynthesisUtterance(text);
           u.lang = 'zh-CN';
-          u.rate = 0.88;
+          u.rate = 1.0;
           u.pitch = 1.0;
           u.volume = 1;
           var v = pickVoice();
@@ -1009,7 +999,9 @@ img{-webkit-user-drag:none; -webkit-touch-callout:none; user-select:none}
       audioEl.onended = function(){ if(my === voiceToken) finish('ended'); };
       audioEl.onerror = fallback;
       audioEl.muted = false;
+      audioEl.defaultPlaybackRate = SPEECH_RATE;
       audioEl.src = AUDIO_BASE + rel;
+      audioEl.playbackRate = SPEECH_RATE;
       var p = audioEl.play();
       if(p && typeof p.catch === 'function') p.catch(fallback);
     }catch(e){
@@ -1038,16 +1030,7 @@ img{-webkit-user-drag:none; -webkit-touch-callout:none; user-select:none}
   function charClip(c, kind){ return 'hanzi/' + c.charCodeAt(0).toString(16) + '_' + kind + '.mp3'; }
   function sayChar(c){ playClip(charClip(c, 'c'), c); }
   function sayName(c){ var d = BY_CHAR[c]; if(d) playClip(charClip(c, 'n'), c + '，' + d.w + '的' + c + '。'); }
-  function sayRight(c){ var d = BY_CHAR[c]; if(d) playClip(charClip(c, 'r'), '答对啦！' + d.w + '的' + c + '。'); }
-  function sayHint(c){ var d = BY_CHAR[c]; if(d) playClip(charClip(c, 'w'), '再想一想，' + d.w + '的' + c + '。'); }
-  function sayPrompt(c){ var d = BY_CHAR[c]; if(d) playClip(charClip(c, 'q'), '找一找，' + d.w + '的' + c + '，在哪里？'); }
   function sayUI(key, fallbackText){ playClip('ui/' + key + '.mp3', fallbackText); }
-  function sayText(text){ // 无录音的纯 TTS 提示语
-    if(!state.sound) return;
-    stopSpeech();
-    voiceSpeaking = true;
-    speakFallback(text, function(){ settleVoice('ended'); });
-  }
 
   var preloadPool = [];
   function preloadClips(list){
@@ -1144,7 +1127,6 @@ img{-webkit-user-drag:none; -webkit-touch-callout:none; user-select:none}
   /* ================= 玩法选择 ================= */
   var curLevel = null;
   function openModes(lvId){
-    cancelPendingSpeak();
     stopSpeech();
     closeModal();
     clearFx();
@@ -1285,7 +1267,6 @@ img{-webkit-user-drag:none; -webkit-touch-callout:none; user-select:none}
 
   function startQuiz(lvId, mode){
     ensureAudio();
-    cancelPendingSpeak();
     stopSpeech();
     closeModal();
     clearFx();
@@ -1324,7 +1305,6 @@ img{-webkit-user-drag:none; -webkit-touch-callout:none; user-select:none}
   function renderQuestion(){
     var q = quiz.qs[quiz.idx];
     quiz.locked = false;
-    cancelPendingSpeak();
     clearTimeout(promptTimer);
 
     $('#quizCount').textContent = (quiz.idx + 1) + ' / ' + quiz.qs.length;
@@ -1344,11 +1324,10 @@ img{-webkit-user-drag:none; -webkit-touch-callout:none; user-select:none}
         '</div>';
       $('#hearBtn').addEventListener('click', function(){
         if(!quiz || quiz.locked) return;
-        cancelPendingSpeak();
         sfx.pop();
         sayName(q.char);
       });
-      autoPrompt(q, function(){ sayPrompt(q.char); });
+      autoPrompt(q, function(){ sayName(q.char); });
     }else if(quiz.mode === 'listen'){
       stim.innerHTML =
         '<div class="listen-wrap">' +
@@ -1359,11 +1338,10 @@ img{-webkit-user-drag:none; -webkit-touch-callout:none; user-select:none}
       $('#listenOrb').addEventListener('click', function(){
         if(!quiz || quiz.locked) return;
         clearTimeout(promptTimer);
-        cancelPendingSpeak();
         sfx.pop();
-        sayPrompt(q.char);
+        sayName(q.char);
       });
-      autoPrompt(q, function(){ sayPrompt(q.char); });
+      autoPrompt(q, function(){ sayName(q.char); });
     }else{ // char 看字找图
       stim.innerHTML =
         '<div class="pic-card char-stim">' +
@@ -1373,11 +1351,10 @@ img{-webkit-user-drag:none; -webkit-touch-callout:none; user-select:none}
         '</div>';
       $('#hearBtn').addEventListener('click', function(){
         if(!quiz || quiz.locked) return;
-        cancelPendingSpeak();
         sfx.pop();
         sayName(q.char);
       });
-      autoPrompt(q, function(){ sayText('看一看这个汉字，找出对应的图片。'); });
+      autoPrompt(q, function(){ sayName(q.char); });
     }
 
     var box = $('#options');
@@ -1396,8 +1373,7 @@ img{-webkit-user-drag:none; -webkit-touch-callout:none; user-select:none}
     });
     $('#feedback').innerHTML = '';
 
-    var pre = [charClip(q.char, 'r'), charClip(q.char, 'w')];
-    if(quiz.mode !== 'listen') pre.push(charClip(q.char, 'n'));
+    var pre = [charClip(q.char, 'c'), charClip(q.char, 'n')];
     var myQuiz = quiz, myIdx = quiz.idx;
     setTimeout(function(){
       if(quiz === myQuiz && quiz.idx === myIdx) preloadClips(pre);
@@ -1407,7 +1383,7 @@ img{-webkit-user-drag:none; -webkit-touch-callout:none; user-select:none}
   function autoPrompt(q, fn){
     promptTimer = setTimeout(function(){
       if(quiz && quiz.qs[quiz.idx] === q) fn();
-    }, 320);
+    }, 120);
   }
 
   function chooseOption(i, btn){
@@ -1445,31 +1421,25 @@ img{-webkit-user-drag:none; -webkit-touch-callout:none; user-select:none}
         if(quiz === myQuiz) nextQuestion();
       };
       clearTimeout(advanceSafety);
-      advanceSafety = setTimeout(goNext, 12000);
+      advanceSafety = setTimeout(goNext, 8000);
       if(quiz.idx + 1 < quiz.qs.length){
-        var nextQClip = charClip(quiz.qs[quiz.idx + 1].char, 'q');
-        setTimeout(function(){ preloadClips([nextQClip]); }, 700);
+        var nextQClip = charClip(quiz.qs[quiz.idx + 1].char, 'n');
+        setTimeout(function(){ preloadClips([nextQClip]); }, 500);
       }
-      queueSpeak(function(){
+      // 立刻打断题目语音，只读一遍这个字，然后尽快进入下一题
+      sayChar(q.char);
+      whenVoiceIdle(function(status){
         if(quiz !== myQuiz) return;
-        sayRight(q.char);
-        whenVoiceIdle(function(status){
-          if(quiz !== myQuiz) return;
-          clearTimeout(advanceTimer);
-          advanceTimer = setTimeout(goNext, status === 'ended' ? 420 : (status === 'idle' ? 1350 : 700));
-        });
+        clearTimeout(advanceTimer);
+        advanceTimer = setTimeout(goNext, status === 'ended' ? 220 : (status === 'idle' ? 650 : 350));
       });
-      if(isNew) setTimeout(function(){ sfx.star(); }, 400);
+      if(isNew) setTimeout(function(){ sfx.star(); }, 350);
     }else{
       q.firstTry = false;
       btn.classList.add('wrong');
       sfx.wrong();
       setFeedback('hint', '再想一想～这个字读 ' + d.p);
-      var myQuizW = quiz, myIdxW = quiz.idx;
-      queueSpeak(function(){
-        if(quiz !== myQuizW || quiz.idx !== myIdxW) return;
-        sayHint(q.char);
-      });
+      sayChar(q.char);
       setTimeout(function(){
         if(btn.classList.contains('wrong')) btn.classList.add('dim');
       }, 520);
@@ -1514,7 +1484,6 @@ img{-webkit-user-drag:none; -webkit-touch-callout:none; user-select:none}
 
   function startMemory(){
     ensureAudio();
-    cancelPendingSpeak();
     stopSpeech();
     closeModal();
     clearFx();
@@ -1681,7 +1650,6 @@ img{-webkit-user-drag:none; -webkit-touch-callout:none; user-select:none}
   /* ================= 图鉴 ================= */
   var albumFilter = '全部';
   function openAlbum(){
-    cancelPendingSpeak();
     stopSpeech();
     closeModal();
     clearFx();
@@ -1740,7 +1708,6 @@ img{-webkit-user-drag:none; -webkit-touch-callout:none; user-select:none}
 
   /* ================= 导航 ================= */
   function goHome(){
-    cancelPendingSpeak();
     stopSpeech();
     closeModal();
     clearFx();
